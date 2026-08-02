@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K线时光机 · 多窗对比</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #0e1117; color: #cdd3e0;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  #toolbar {
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 16px; border-bottom: 1px solid #1c2230; flex-wrap: wrap;
+  }
+  .title { font-size: 15px; font-weight: 600; color: #e8ecf4; }
+  .group { display: flex; align-items: center; gap: 6px; padding-left: 12px; border-left: 1px solid #20283a; }
+  .group-label { font-size: 12px; color: #6b7689; }
+  .tools button {
+    background: #1a2030; color: #9aa6bd; border: 1px solid #2a3142;
+    padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 13px;
+    transition: .15s;
+  }
+  .tools button:hover { background: #232c40; color: #d6deef; }
+  .tools button.active { background: #ff8a2f; color: #fff; border-color: #ff8a2f; }
+  .tools button#clearLines { background:#241826; border-color:#3a2a44; }
+  .tools button#reset { background:#16203a; border-color:#2a3142; }
+  .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; user-select: none; }
+  .chk input { accent-color: #2f6bff; width: 15px; height: 15px; }
+  .chk .sw { width: 11px; height: 3px; border-radius: 2px; display: inline-block; }
+  #info { margin-left: auto; font-family: "SFMono-Regular", Consolas, monospace; font-size: 12.5px; color: #9aa6bd; font-variant-numeric: tabular-nums; }
+  #info b { color: #e8ecf4; }
+  #loading { font-size: 11.5px; color: #ffb547; }
+  #charts {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+    gap: 6px; padding: 6px; background: #070a10;
+  }
+  .pane {
+    position: relative; min-width: 0; min-height: 0; overflow: hidden;
+    background: #0c0f16; border: 1px solid #1a2230; border-radius: 6px;
+  }
+  .pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .pane-head {
+    position: absolute; top: 5px; left: 8px; right: 8px; z-index: 3;
+    display: flex; gap: 6px; align-items: center; pointer-events: none;
+  }
+  .pane-head select {
+    pointer-events: auto; background: #16203a; color: #d6deef;
+    border: 1px solid #2a3142; border-radius: 6px; padding: 3px 6px;
+    font-size: 12px; font-family: inherit; cursor: pointer; max-width: 46%;
+  }
+  .pane-head select:focus { outline: none; border-color: #3a4a66; }
+  .pane-head .tag {
+    font-size: 11px; color: #6b7689; pointer-events: none;
+    background: rgba(12,16,24,.7); border: 1px solid #1c2230; border-radius: 5px;
+    padding: 2px 6px;
+  }
+  #hint { text-align: center; font-size: 11.5px; color: #5a6478; padding: 6px 0 8px; }
+  #hint kbd { background:#1a2030; border:1px solid #2a3142; border-radius:4px; padding:0 5px; font-size:11px; color:#9aa6bd; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <span class="title" id="title">K线时光机 · 多窗对比</span>
+  <div class="group tools">
+    <span class="group-label">工具</span>
+    <button data-tool="cursor" class="active">光标</button>
+    <button data-tool="hline">水平线</button>
+    <button data-tool="trend">趋势线</button>
+    <button data-tool="measure">测幅</button>
+    <button id="clearLines">清除</button>
+  </div>
+  <div class="group tools">
+    <button id="reset">复位</button>
+  </div>
+  <div class="group">
+    <span class="group-label">均线</span>
+    <label class="chk"><input type="checkbox" id="ema20" checked><span class="sw" style="background:#ffb454"></span>EMA20</label>
+    <label class="chk"><input type="checkbox" id="ema120" checked><span class="sw" style="background:#4dd2ff"></span>EMA120</label>
+  </div>
+  <div class="group">
+    <label class="chk"><input type="checkbox" id="logscale">对数坐标</label>
+    <label class="chk"><input type="checkbox" id="link" checked>时间联动</label>
+  </div>
+  <span id="info"></span>
+  <span id="loading"></span>
+</div>
+<div id="charts">
+  <div class="pane"><div class="pane-head"><select class="sym-sel"></select><select class="period-sel"></select><span class="tag">窗口 1</span></div><canvas></canvas></div>
+  <div class="pane"><div class="pane-head"><select class="sym-sel"></select><select class="period-sel"></select><span class="tag">窗口 2</span></div><canvas></canvas></div>
+  <div class="pane"><div class="pane-head"><select class="sym-sel"></select><select class="period-sel"></select><span class="tag">窗口 3</span></div><canvas></canvas></div>
+  <div class="pane"><div class="pane-head"><select class="sym-sel"></select><select class="period-sel"></select><span class="tag">窗口 4</span></div><canvas></canvas></div>
+</div>
+<div id="hint">每窗独立选 <kbd>品种</kbd> + <kbd>周期</kbd> · 勾选 <kbd>时间联动</kbd>=四个窗口相同时间，取消=各自不同时间 · 滚轮缩放 · 拖拽平移 · 方向键逐根 · 工具画线 · 鼠标悬停显示跨窗时间游标</div>
+
+<script src="data/btc_fut_data.js"></script>
+<script src="data/eth_fut_data.js"></script>
+<script>
+"use strict";
+const PAD_L = 8, PAD_R = 62, PAD_T = 12, PAD_B = 22;
+const dpr = window.devicePixelRatio || 1;
+
+// ---------- 全局共享状态 ----------
+let toolMode = 'cursor';
+let continuousDraw = false;
+let logScale = false;
+let volFrac = 0.22;
+let hoverTime = null;
+let activePane = null;
+const PANES = [];
+
+const PREFS_KEY = 'kline_view_prefs_v1';
+const PREFS = ['ema20', 'ema120', 'logscale'];
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY); if (!raw) return;
+    const p = JSON.parse(raw);
+    for (const id of PREFS) { const el = document.getElementById(id); if (el && typeof p[id] === 'boolean') el.checked = p[id]; }
+    if (typeof p.volFrac === 'number') volFrac = Math.max(0.06, Math.min(0.6, p.volFrac));
+    logScale = document.getElementById('logscale').checked;
+  } catch (e) {}
+}
+function savePrefs() {
+  try {
+    const p = { volFrac: volFrac };
+    for (const id of PREFS) { const el = document.getElementById(id); if (el) p[id] = el.checked; }
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch (e) {}
+}
+function logP(p) { return Math.log(Math.max(p, 1e-9)); }
+function makeYMap(mainTop, mainBot, pmin, pmax) {
+  if (logScale) {
+    const Lmin = logP(pmin), Lmax = logP(pmax);
+    return { yP: p => mainBot - (logP(p) - Lmin) / (Lmax - Lmin) * (mainBot - mainTop), pY: y => Math.exp(Lmin + (mainBot - y) / (mainBot - mainTop) * (Lmax - Lmin)) };
+  }
+  return { yP: p => mainBot - (p - pmin) / (pmax - pmin) * (mainBot - mainTop), pY: y => pmin + (mainBot - y) / (mainBot - mainTop) * (pmax - pmin) };
+}
+function logTicks(pmin, pmax) {
+  const t = []; const e0 = Math.floor(Math.log10(Math.max(pmin, 1e-9))); const e1 = Math.ceil(Math.log10(pmax));
+  for (let e = e0; e <= e1; e++) for (const m of [1, 2, 5]) { const v = m * Math.pow(10, e); if (v >= pmin && v <= pmax) t.push(v); }
+  return t;
+}
+
+const idbCache = (function () {
+  let dbp;
+  function open() { if (dbp) return dbp; dbp = new Promise((res, rej) => { const r = indexedDB.open('kline_cache_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('chunks'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); return dbp; }
+  return {
+    async get(key) { try { const db = await open(); return await new Promise((res) => { const tx = db.transaction('chunks', 'readonly'); const rq = tx.objectStore('chunks').get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); }); } catch (e) { return null; } },
+    async set(key, val) { try { const db = await open(); await new Promise((res) => { const tx = db.transaction('chunks', 'readwrite'); tx.objectStore('chunks').put(val, key); tx.oncomplete = () => res(); tx.onerror = () => res(); }); } catch (e) {} },
+    async purgeLegacy() { try { const db = await open(); await new Promise((res) => { const tx = db.transaction('chunks', 'readwrite'); const store = tx.objectStore('chunks'); const rq = store.openCursor(); rq.onsuccess = () => { const cur = rq.result; if (cur) { if (typeof cur.key === 'string' && cur.key.startsWith('fut_data/')) cur.delete(); cur.continue(); } else res(); }; rq.onerror = () => res(); }); } catch (e) {} }
+  };
+})();
+idbCache.purgeLegacy().catch(() => {});
+
+const _chunkScriptPromises = {};
+const BAR_CACHE = new Map(); // 跨窗/跨次复用的分块内存缓存：chunkKey -> bars[]
+// 连续内存缓存：sym|period -> bars[]（全量驻留，O(1) 随机访问，多用内存换速度）
+const inlineBarsCache = new Map();
+function getInlineBars(sym, periodKey) {
+  const key = sym + '|' + periodKey;
+  if (inlineBarsCache.has(key)) return inlineBarsCache.get(key);
+  const DS0 = dataFor(sym, periodKey);
+  const arr = new Array(DS0.len);
+  for (let i = 0; i < DS0.len; i++) arr[i] = DS0.getBar(i);
+  inlineBarsCache.set(key, arr);
+  return arr;
+}
+// 整段 EMA 缓存：sym|period -> {20,120}（全量预计算一次，绘图时按索引切片，避免每帧重算）
+const emaFullCache = new Map();
+function loadChunkScript(meta, ci) {
+  const key = meta.base + '_' + ci;
+  if (window.__CHUNK__ && window.__CHUNK__[key]) return Promise.resolve(window.__CHUNK__[key]);
+  if (_chunkScriptPromises[key]) return _chunkScriptPromises[key];
+  _chunkScriptPromises[key] = new Promise((resolve, reject) => { const sc = document.createElement('script'); sc.src = meta.base + '_' + String(ci).padStart(4, '0') + '.js'; sc.onload = () => resolve(window.__CHUNK__ ? window.__CHUNK__[key] : null); sc.onerror = () => { delete _chunkScriptPromises[key]; reject(new Error('load ' + sc.src + ' failed')); }; document.head.appendChild(sc); });
+  return _chunkScriptPromises[key];
+}
+async function fetchChunk(meta, ci) {
+  const key = meta.base + '_' + ci;
+  try { const c = await idbCache.get(key); if (c) return c; } catch (e) {}
+  let arr = null;
+  if (location.protocol === 'file:') { try { arr = await loadChunkScript(meta, ci); } catch (e) { arr = null; } }
+  else { try { const url = meta.base + '_' + String(ci).padStart(4, '0') + '.json'; const resp = await fetch(url); arr = await resp.json(); } catch (e) { arr = null; } }
+  if (arr) idbCache.set(key, arr).catch(() => {});
+  return arr;
+}
+
+// EMA 改为「整段预计算一次、内存缓存」策略（见 createPane 内的 getEMAFull），绘图时按索引直接切片，消除每帧在 Web Worker 里重算导致的卡顿/闪烁。
+
+// ---------- 品种 / 周期定义 ----------
+const SYMBOLS = {
+  "BTC合约":  { dataKey: "BTCFUT_DATA", alias: { '1d':'1d', '4h':'4h', '1h':'1h', '15m':'15m', '5m':'5m' } },
+  "ETH合约":  { dataKey: "ETHFUT_DATA", alias: { '1d':'1d', '4h':'4h', '1h':'1h', '15m':'15m', '5m':'5m' } }
+};
+const SYM_LIST = Object.keys(SYMBOLS);
+const PERIOD_LIST = [['1d','日线'], ['4h','4小时'], ['1h','1小时'], ['15m','15分'], ['5m','5分']];
+
+function makeInlineDS(arr) { return { len: arr.length, chunked: false, getBar: i => arr[i], ensure: () => {} }; }
+function makeChunkedDS(meta) {
+  function chunkKey(ci) { return meta.base + '_' + ci; }
+  function loadChunk(ci) {
+    const key = chunkKey(ci);
+    if (BAR_CACHE.has(key)) return Promise.resolve(BAR_CACHE.get(key));
+    if (meta._prom && meta._prom[ci]) return meta._prom[ci];
+    const p = (async () => {
+      const arr = await fetchChunk(meta, ci);
+      if (arr) { BAR_CACHE.set(key, arr); }
+      return arr;
+    })();
+    (meta._prom || (meta._prom = {}))[ci] = p;
+    return p;
+  }
+  function getBar(i) { const ci = Math.floor(i / meta.chunkSize); const c = BAR_CACHE.get(chunkKey(ci)); return c ? c[i - ci * meta.chunkSize] : null; }
+  async function ensure(a, b) {
+    a = Math.max(0, a); b = Math.min(meta.total - 1, b);
+    const c0 = Math.floor(a / meta.chunkSize), c1 = Math.floor(b / meta.chunkSize);
+    const proms = [];
+    for (let ci = c0; ci <= c1; ci++) proms.push(loadChunk(ci));
+    if (c0 > 0) proms.push(loadChunk(c0 - 1));
+    await Promise.all(proms);
+  }
+  async function idxForTime(t) {
+    let lo = 0, hi = meta.chunks - 1, found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      let arr; try { arr = await loadChunk(mid); } catch (err) { arr = null; }
+      if (!arr || !arr.length) { lo = mid + 1; continue; }
+      const tMid = t2ms(arr[0][0]), tLast = t2ms(arr[arr.length - 1][0]);
+      if (t < tMid) hi = mid - 1;
+      else if (t > tLast) lo = mid + 1;
+      else { let a2 = 0, b2 = arr.length - 1; while (a2 <= b2) { const m2 = (a2 + b2) >> 1; const tt = t2ms(arr[m2][0]); if (tt < t) a2 = m2 + 1; else b2 = m2 - 1; } found = mid * meta.chunkSize + Math.max(0, a2); break; }
+    }
+    return found;
+  }
+  return { len: meta.total, chunked: true, getBar, ensure, resolveTimeRange: async (t0, t1) => { const a = await idxForTime(t0); const b = await idxForTime(t1); return (a < 0 || b < 0) ? null : [a, b]; } };
+}
+function dataFor(sym, period) {
+  const S = SYMBOLS[sym]; const raw = window[S.dataKey][S.alias[period]];
+  return Array.isArray(raw) ? makeInlineDS(raw) : makeChunkedDS(raw);
+}
+
+let drawScheduled = false;
+function drawAll() { for (const p of PANES) p.draw(); }
+function redrawSoon() { if (drawScheduled) return; drawScheduled = true; requestAnimationFrame(() => { drawScheduled = false; drawAll(); }); }
+// 覆盖层（十字光标/画线）单独合帧重绘：悬停/画线时不再全量重绘 K 线
+let ovScheduled = false;
+function overlaySoon() { if (ovScheduled) return; ovScheduled = true; requestAnimationFrame(() => { ovScheduled = false; for (const p of PANES) p.drawOverlay(); }); }
+// t2ms 备忘录缓存：时间字符串只解析一次（原先每帧上千次 new Date 是隐性卡顿源）
+const _t2msMemo = new Map();
+function t2ms(s) { let v = _t2msMemo.get(s); if (v === undefined) { v = new Date(s.replace(/-/g, '/')).getTime(); _t2msMemo.set(s, v); } return v; }
+// 时间戳连续数组缓存：sym|period -> Float64Array（二分查找零字符串解析）
+const inlineTimesCache = new Map();
+function getInlineTimes(sym, periodKey) {
+  const key = sym + '|' + periodKey;
+  let t = inlineTimesCache.get(key);
+  if (t) return t;
+  const bars = getInlineBars(sym, periodKey);
+  t = new Float64Array(bars.length);
+  for (let i = 0; i < bars.length; i++) t[i] = t2ms(bars[i][0]);
+  inlineTimesCache.set(key, t);
+  return t;
+}
+
+// =================== 窗格工厂 ===================
+function createPane(canvasEl, initSym, initPeriod) {
+  const baseCtx = canvasEl.getContext('2d');
+  let ctx = baseCtx; // 可切换指向底层或覆盖层（drawLines 等复用同一批绘制函数）
+  // 覆盖层画布：十字光标/画线/游标只重绘这一层，不再全量重绘 K 线（性能关键）
+  let overlayEl = null, octx = null, layered = false;
+  try {
+    const ov = document.createElement('canvas');
+    if (ov && typeof ov.getContext === 'function' && canvasEl.parentElement && typeof canvasEl.parentElement.appendChild === 'function') {
+      ov.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;';
+      canvasEl.parentElement.appendChild(ov);
+      const c2 = ov.getContext('2d');
+      if (c2) { overlayEl = ov; octx = c2; layered = true; }
+    }
+  } catch (err) { layered = false; }
+  let DS = null, sym = initSym, periodKey = initPeriod, viewStart = 0, viewCount = 0;
+  let hover = { x: -1, y: -1 };
+  let lines = [], selectedLine = null, drawingTrend = null, drawingMeasure = null;
+  let drag = false, lastX = 0, dragStart = null, dragTarget = null, dragVol = false;
+  let emaReady = false;
+  let lastInfo = '';
+  // 全量重绘按帧合并：1000Hz 鼠标事件下每秒最多按屏幕刷新率重绘一次
+  let drawRaf = 0;
+  function scheduleDraw() { if (drawRaf) return; drawRaf = requestAnimationFrame(() => { drawRaf = 0; draw(); }); }
+  let SCALE = { pmin: 0, pmax: 1, mainTop: 0, mainBot: 1, plotW: 1, xW: 1, viewStart: 0, yP: p => 0, pY: () => 0 };
+  let self = null;
+
+  function getBar(i) { return DS ? DS.getBar(i) : null; }
+  function dataLen() { return DS ? DS.len : 0; }
+  function fmt(n) { return Number(n).toLocaleString('en-US'); }
+  function fmtPrice(p) { return p >= 1000 ? Number(p).toLocaleString('en-US', { maximumFractionDigits: 2 }) : Number(p).toFixed(2); }
+  function setLoading(msg) { document.getElementById('loading').textContent = msg || ''; }
+
+  function getEMAFull() {
+    const key = sym + '|' + periodKey;
+    let obj = emaFullCache.get(key);
+    if (obj) return obj;
+    const len = DS.len;
+    const c20 = new Float64Array(len), c120 = new Float64Array(len);
+    const k20 = 2 / 21, k120 = 2 / 121;
+    let p20 = NaN, p120 = NaN;
+    for (let i = 0; i < len; i++) {
+      const b = DS.getBar(i); const c = b ? +b[4] : NaN;
+      if (c !== c) { p20 = NaN; p120 = NaN; c20[i] = NaN; c120[i] = NaN; continue; }
+      p20 = isNaN(p20) ? c : c * k20 + p20 * (1 - k20);
+      p120 = isNaN(p120) ? c : c * k120 + p120 * (1 - k120);
+      c20[i] = p20; c120[i] = p120;
+    }
+    obj = { 20: c20, 120: c120 };
+    emaFullCache.set(key, obj);
+    return obj;
+  }
+
+  function idxForTime(t) { const len = dataLen(); if (len === 0) return -1; let lo = 0, hi = len - 1; while (lo <= hi) { const mid = (lo + hi) >> 1; const b = getBar(mid); if (!b) return -1; const tm = t2ms(b[0]); if (tm < t) lo = mid + 1; else hi = mid - 1; } return lo; }
+  function barTimeOf(i) { const b = getBar(Math.max(0, Math.floor(i))); return b ? t2ms(b[0]) : null; }
+
+  let bgGradCache = null, bgGradKey = '';
+  function draw() {
+    if (!DS) return;
+    drawBase();
+    if (SCALE.ready) renderOverlay(layered ? octx : baseCtx);
+  }
+  function drawOverlay() {
+    if (!layered) { draw(); return; } // 单画布降级：整幅重绘（与旧行为一致）
+    if (!DS || !SCALE.ready) return;
+    renderOverlay(octx);
+  }
+  function drawBase() {
+    const len = DS.len;
+    const W = canvasEl.clientWidth, H = canvasEl.clientHeight;
+    ctx = baseCtx;
+    ctx.clearRect(0, 0, W, H);
+    const gk = W + 'x' + H;
+    if (bgGradKey !== gk) { const g = ctx.createRadialGradient(W * 0.5, H * 0.32, 0, W * 0.5, H * 0.55, Math.max(W, H) * 0.85); g.addColorStop(0, '#171f2e'); g.addColorStop(1, '#0c0f16'); bgGradCache = g; bgGradKey = gk; }
+    ctx.fillStyle = bgGradCache; ctx.fillRect(0, 0, W, H);
+    const plotW = W - PAD_L - PAD_R;
+    const volH = H * volFrac, gap = 8;
+    const mainTop = PAD_T, mainBot = PAD_T + (H - PAD_T - PAD_B - volH - gap);
+    const volTop = mainBot + gap, volBot = H - PAD_B;
+    const s = Math.max(0, Math.floor(viewStart)), e = Math.min(len, s + viewCount);
+    DS.ensure(Math.max(0, s - 200), e);
+    let pmin = Infinity, pmax = -Infinity, vmax = 0, anyLoaded = false;
+    for (let i = s; i < e; i++) { const r = getBar(i); if (!r) continue; anyLoaded = true; const hi = +r[2], lo = +r[3], v = +r[5]; if (hi > pmax) pmax = hi; if (lo < pmin) pmin = lo; if (v > vmax) vmax = v; }
+    if (DS.chunked && !anyLoaded) { setLoading('加载数据中…'); return; }
+    setLoading('');
+    if (!anyLoaded) return;
+    if (logScale && pmin > 0) { const pad = Math.pow(10, (Math.log10(pmax) - Math.log10(pmin)) * 0.04); pmax *= pad; pmin /= pad; }
+    else { const padv = (pmax - pmin) * 0.08 || 1; pmax += padv; pmin -= padv; }
+    const xW = plotW / (e - s); const cw = Math.max(1, xW * 0.66);
+    const m = makeYMap(mainTop, mainBot, pmin, pmax); const yP = m.yP;
+    const xI = i => PAD_L + (i + 0.5) * xW;
+    SCALE = { ready: true, pmin, pmax, mainTop, mainBot, volTop, volBot, gap, plotW, xW, s, e, len, viewStart: s, yP: m.yP, pY: m.pY };
+    ctx.strokeStyle = '#1c2230'; ctx.fillStyle = '#6b7689'; ctx.font = '11px "SFMono-Regular", Consolas, monospace'; ctx.textAlign = 'left'; ctx.lineWidth = 1;
+    if (logScale) { for (const p of logTicks(pmin, pmax)) { const y = yP(p); ctx.beginPath(); ctx.moveTo(PAD_L, y); ctx.lineTo(PAD_L + plotW, y); ctx.stroke(); ctx.fillText(fmtPrice(p), PAD_L + plotW + 5, y + 3); } }
+    else { const ticks = 5; for (let t = 0; t <= ticks; t++) { const p = pmin + (pmax - pmin) * t / ticks; const y = yP(p); ctx.beginPath(); ctx.moveTo(PAD_L, y); ctx.lineTo(PAD_L + plotW, y); ctx.stroke(); ctx.fillText(p.toFixed(2), PAD_L + plotW + 5, y + 3); } }
+    // K 线批量绘制：涨/跌各一趟，一趟只 1 次 stroke（原先每根 K 线 1 次 stroke，画布调用量降 ~99%）
+    const thin = xW <= 2.2;
+    for (let pass = 0; pass < 2; pass++) {
+      const wantUp = pass === 0;
+      ctx.strokeStyle = ctx.fillStyle = wantUp ? '#ef4d4d' : '#2fbf71';
+      ctx.beginPath();
+      for (let i = s; i < e; i++) {
+        const r = getBar(i); if (!r) continue;
+        const o = +r[1], c = +r[4];
+        if ((c >= o) !== wantUp) continue;
+        const x = xI(i - s);
+        ctx.moveTo(x, yP(+r[2])); ctx.lineTo(x, yP(+r[3]));
+        const yo = yP(o), yc = yP(c); const top = Math.min(yo, yc), bh = Math.max(1, Math.abs(yc - yo));
+        if (thin) ctx.fillRect(x - 0.5, top, 1, bh); else ctx.fillRect(x - cw / 2, top, cw, bh);
+      }
+      ctx.stroke();
+    }
+    function drawEMALine(period, color, checked, arr) {
+      if (!checked || !arr) return;
+      ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.beginPath();
+      let started = false;
+      for (let i = s; i < e; i++) { const v = arr[i]; if (v == null || Number.isNaN(v)) continue; const x = xI(i - s), y = yP(v); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y); }
+      ctx.stroke();
+      for (let i = e - 1; i >= s; i--) { const v = arr[i]; if (v != null && !Number.isNaN(v)) { ctx.fillStyle = color; ctx.textAlign = 'left'; ctx.fillText('EMA' + period, PAD_L + plotW + 4, yP(v) + 3); break; } }
+    }
+    if (emaReady) { const ema = getEMAFull(); drawEMALine(20, '#ffb454', document.getElementById('ema20').checked, ema[20]); drawEMALine(120, '#4dd2ff', document.getElementById('ema120').checked, ema[120]); }
+    if (vmax > 0) {
+      for (let pass = 0; pass < 2; pass++) {
+        const wantUp = pass === 0;
+        ctx.fillStyle = wantUp ? 'rgba(239,77,77,0.55)' : 'rgba(47,191,113,0.55)';
+        for (let i = s; i < e; i++) { const r = getBar(i); if (!r) continue; if ((+r[4] >= +r[1]) !== wantUp) continue; const v = +r[5]; const x = xI(i - s), vh = (v / vmax) * (volBot - volTop); ctx.fillRect(x - cw / 2, volBot - vh, cw, vh); }
+      }
+      ctx.fillStyle = '#6b7689'; ctx.textAlign = 'left'; ctx.fillText('VOL', PAD_L + 2, volTop + 12);
+    }
+    ctx.strokeStyle = '#222b3d'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(PAD_L, volTop); ctx.lineTo(PAD_L + plotW, volTop); ctx.stroke();
+    ctx.fillStyle = '#2a3142'; ctx.fillRect(PAD_L, volTop - gap / 2 - 1.5, plotW, 3);
+    ctx.fillStyle = '#6b7689'; ctx.textAlign = 'center'; const isDaily = (periodKey === '1d'); const step = Math.max(1, Math.floor((e - s) / 6)); let lastLabel = ''; for (let i = s; i < e; i += step) { const r = getBar(i); if (!r) continue; const label = isDaily ? r[0].slice(0, 10) : (r[0].length >= 16 ? r[0].slice(5, 16) : r[0].slice(0, 10)); if (label === lastLabel) continue; lastLabel = label; ctx.fillText(label, xI(i - s), H - 6); }
+  }
+  function renderOverlay(c) {
+    const prevCtx = ctx; ctx = c;
+    const W = canvasEl.clientWidth, H = canvasEl.clientHeight;
+    if (layered && c === octx) ctx.clearRect(0, 0, W, H);
+    const { s, e, len, xW, mainTop, mainBot, volTop, volBot, gap, plotW } = SCALE;
+    ctx.font = '11px "SFMono-Regular", Consolas, monospace'; ctx.lineWidth = 1; ctx.textAlign = 'left';
+    // 音量分隔条悬停高亮 + 指针形态
+    { const hy = volTop - gap / 2; const over = hover.x >= PAD_L && hover.x <= PAD_L + plotW && Math.abs(hover.y - hy) <= 4; if (over && !dragVol) canvasEl.style.cursor = 'row-resize'; else if (!dragVol && canvasEl.style.cursor === 'row-resize' && toolMode === 'cursor' && !dragTarget && !drag) canvasEl.style.cursor = 'crosshair'; if (over || dragVol) { ctx.fillStyle = '#3fd0ff'; ctx.fillRect(PAD_L, hy - 1.5, plotW, 3); } }
+    drawLines();
+    if (hoverTime != null) { const ts0 = barTimeOf(s), ts1 = barTimeOf(e - 1); if (ts0 != null && ts1 != null && hoverTime >= ts0 && hoverTime <= ts1) { let lo = s, hi = e - 1, a = -1; while (lo <= hi) { const mid = (lo + hi) >> 1; const b = getBar(mid); if (!b) { a = -1; break; } const tm = t2ms(b[0]); if (tm < hoverTime) lo = mid + 1; else hi = mid - 1; } a = lo; if (a >= s && a <= e) { const x = PAD_L + (a - s) * xW; ctx.strokeStyle = 'rgba(120,140,170,0.5)'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, mainTop); ctx.lineTo(x, volBot); ctx.stroke(); ctx.setLineDash([]); } } }
+    const inPlot = hover.x >= PAD_L && hover.x <= PAD_L + plotW && hover.y >= mainTop && hover.y <= volBot;
+    if (toolMode === 'cursor' && inPlot) {
+      ctx.strokeStyle = '#5a6478'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(hover.x, mainTop); ctx.lineTo(hover.x, volBot); ctx.stroke(); ctx.beginPath(); ctx.moveTo(PAD_L, hover.y); ctx.lineTo(PAD_L + plotW, hover.y); ctx.stroke(); ctx.setLineDash([]);
+      if (hover.y >= mainTop && hover.y <= mainBot) { const p = SCALE.pY(hover.y); ctx.fillStyle = '#cdd3e0'; ctx.textAlign = 'left'; ctx.fillText(fmtPrice(p), PAD_L + plotW + 5, hover.y + 3); }
+      const absIdx = Math.max(0, Math.min(len - 1, s + Math.floor((hover.x - PAD_L) / xW))); const r = getBar(absIdx);
+      if (r) { const up = +r[4] >= +r[1]; const col = up ? '#ef4d4d' : '#2fbf71'; setInfo(`<b>${sym}</b> · <b>${periodKey}</b> &nbsp; <b>${r[0]}</b> &nbsp; O:<b>${r[1]}</b> H:<b>${r[2]}</b> L:<b>${r[3]}</b> C:<b style="color:${col}">${r[4]}</b> &nbsp; 涨跌:<b style="color:${col}">${r[7]}</b> &nbsp; V:${fmt(r[5])}`); }
+    } else if (toolMode === 'cursor') {
+      const last = getBar(len - 1);
+      if (last) { const up = +last[4] >= +last[1]; const col = up ? '#ef4d4d' : '#2fbf71'; setInfo(`<b>${sym}</b> · <b>${periodKey}</b> 最新 <b>${last[0]}</b> 收:<b style="color:${col}">${last[4]}</b> 涨跌:<b style="color:${col}">${last[7]}</b> &nbsp; 共 ${len} 根 · 显示 ${e - s}`); }
+    }
+    ctx = prevCtx;
+  }
+  function setInfo(html) { if (html === lastInfo) return; lastInfo = html; document.getElementById('info').innerHTML = html; } // 信息栏只有变化才写 DOM，避免每帧 innerHTML 解析
+
+  function priceToY(p) { return SCALE.yP(p); }
+  function yToPrice(y) { return SCALE.pY(y); }
+  function dataXToScreenX(dx) { return PAD_L + (dx - SCALE.viewStart + 0.5) * SCALE.xW; }
+  function xToIdx(x) { return SCALE.viewStart + (x - PAD_L) / SCALE.xW - 0.5; }
+  function drawLines() {
+    for (const ln of lines) {
+      const isSel = ln === selectedLine; ctx.save();
+      if (ln.type === 'hline') { const y = priceToY(ln.price); ctx.strokeStyle = isSel ? '#ff5d5d' : '#ff9a3d'; ctx.lineWidth = isSel ? 2 : 1.4; ctx.setLineDash(isSel ? [] : [6, 4]); ctx.beginPath(); ctx.moveTo(PAD_L, y); ctx.lineTo(PAD_L + SCALE.plotW, y); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = ctx.strokeStyle; ctx.textAlign = 'left'; ctx.fillText('H ' + fmtPrice(ln.price), PAD_L + 4, y - 4); if (isSel) drawHandle(PAD_L + SCALE.plotW - 4, y); }
+      else if (ln.type === 'trend') { const x1 = dataXToScreenX(ln.x1), y1 = priceToY(ln.y1), x2 = dataXToScreenX(ln.x2), y2 = priceToY(ln.y2); ctx.strokeStyle = isSel ? '#ff5d5d' : '#b18cff'; ctx.lineWidth = isSel ? 2 : 1.4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); if (isSel) { drawHandle(x1, y1); drawHandle(x2, y2); } }
+      else if (ln.type === 'measure') { const x1 = dataXToScreenX(ln.x1), y1 = priceToY(ln.y1), x2 = dataXToScreenX(ln.x2), y2 = priceToY(ln.y2); ctx.strokeStyle = isSel ? '#ff5d5d' : '#3fd0ff'; ctx.lineWidth = isSel ? 2 : 1.4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); if (isSel) { drawHandle(x1, y1); drawHandle(x2, y2); } else drawMeasureLabel(x1, y1, x2, y2, ln.y1, ln.y2, ln.x1, ln.x2); }
+      ctx.restore();
+    }
+    if (toolMode === 'trend' && drawingTrend) { const x1 = dataXToScreenX(drawingTrend.x1), y1 = priceToY(drawingTrend.y1); ctx.strokeStyle = '#b18cff'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(hover.x, hover.y); ctx.stroke(); ctx.setLineDash([]); }
+    if (toolMode === 'measure' && drawingMeasure) { const x1 = dataXToScreenX(drawingMeasure.x1), y1 = priceToY(drawingMeasure.y1); ctx.strokeStyle = '#3fd0ff'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(hover.x, hover.y); ctx.stroke(); ctx.setLineDash([]); drawMeasureLabel(x1, y1, hover.x, hover.y, drawingMeasure.y1, yToPrice(hover.y), drawingMeasure.x1, xToIdx(hover.x)); }
+  }
+  function drawMeasureLabel(x1, y1, x2, y2, p1, p2, idx1, idx2) {
+    const dPrice = p2 - p1; const pct = p1 !== 0 ? (dPrice / p1 * 100) : 0; const bars = Math.abs(Math.round(idx2 - idx1)) + 1; const up = dPrice >= 0; const col = up ? '#ef4d4d' : '#2fbf71';
+    const txt = `${dPrice >= 0 ? '+' : ''}${dPrice.toFixed(2)}  (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)  · ${bars}根`;
+    ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(txt).width + 16, h = 18; const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    ctx.fillStyle = 'rgba(12,18,28,0.9)'; ctx.strokeStyle = col; ctx.lineWidth = 1.2; roundRect(cx - w / 2, cy - h / 2, w, h, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(txt, cx, cy + 0.5); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+  function drawHandle(x, y) { ctx.fillStyle = '#ff5d5d'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
+  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function dist(a, b, c, d) { return Math.hypot(a - c, b - d); }
+  function ptSegDist(px, py, x1, y1, x2, y2) { const dx = x2 - x1, dy = y2 - y1; const l2 = dx * dx + dy * dy; if (l2 === 0) return dist(px, py, x1, y1); let t = ((px - x1) * dx + (py - y1) * dy) / l2; t = Math.max(0, Math.min(1, t)); return dist(px, py, x1 + t * dx, y1 + t * dy); }
+  function hitTest(mx, my) { for (let i = lines.length - 1; i >= 0; i--) { const ln = lines[i]; if (ln.type === 'hline') { const y = priceToY(ln.price); if (Math.abs(my - y) < 6) return { line: ln, handle: 'body' }; } else if (ln.type === 'trend' || ln.type === 'measure') { const x1 = dataXToScreenX(ln.x1), y1 = priceToY(ln.y1), x2 = dataXToScreenX(ln.x2), y2 = priceToY(ln.y2); if (dist(mx, my, x1, y1) < 7) return { line: ln, handle: 'p1' }; if (dist(mx, my, x2, y2) < 7) return { line: ln, handle: 'p2' }; if (ptSegDist(mx, my, x1, y1, x2, y2) < 5) return { line: ln, handle: 'body' }; } } return null; }
+
+  async function setView() {
+    const cs = sym, cp = periodKey;
+    DS = dataFor(sym, periodKey);
+    const len = DS.len; viewCount = Math.min(260, len); viewStart = Math.max(0, len - viewCount);
+    lines = []; selectedLine = null; drawingTrend = null; drawingMeasure = null;
+    SCALE.ready = false; // 数据未就绪前不画覆盖层，避免用旧刻度
+    if (layered) { try { octx.clearRect(0, 0, canvasEl.clientWidth, canvasEl.clientHeight); } catch (err) {} }
+    if (DS.chunked) {
+      setLoading('加载数据中…');
+      await DS.ensure(Math.max(0, viewStart - 200), viewStart + viewCount); // 先出近期基础 K 线
+      setLoading('');
+      emaReady = false;
+      draw();
+      // 后台：整段数据全量载入内存（多用内存）+ 构建连续数组 + 整段 EMA，完成后一次性重绘
+      DS.ensure(0, len).then(() => {
+        if (cs !== sym || cp !== periodKey) return; // 期间已切换品种/周期，丢弃本次结果
+        const bars = getInlineBars(sym, periodKey);
+        DS = makeInlineDS(bars);
+        getEMAFull();
+        getInlineTimes(sym, periodKey); // 预热时间戳解析，拖拽/联动二分零字符串解析
+        emaReady = true;
+        redrawSoon();
+      });
+    } else {
+      const bars = getInlineBars(sym, periodKey);
+      DS = makeInlineDS(bars);
+      getEMAFull();
+      getInlineTimes(sym, periodKey);
+      emaReady = true;
+      draw();
+    }
+  }
+  function setSym(ns) { sym = ns; setView(); propagate(); }
+  function setPeriod(np) { periodKey = np; setView(); propagate(); }
+  async function setViewByTime(t0, t1) {
+    if (!DS) return;
+    let a, b;
+    if (DS.chunked) {
+      const r = await DS.resolveTimeRange(t0, t1);
+      if (!r) { a = Math.max(0, DS.len - viewCount); b = DS.len - 1; }
+      else { a = r[0]; b = r[1]; }
+    } else {
+      a = idxForTime(t0); b = idxForTime(t1);
+      if (a < 0 || b < 0) { a = Math.max(0, DS.len - viewCount); b = DS.len - 1; }
+    }
+    a = Math.max(0, a); b = Math.min(DS.len - 1, b);
+    viewCount = Math.max(20, b - a + 1);
+    viewStart = Math.max(0, Math.min(DS.len - viewCount, a));
+    DS.ensure(Math.max(0, viewStart - 200), viewStart + viewCount);
+    scheduleDraw(); // 联动跟随合帧重绘：多窗联动时每帧最多各画一次
+  }
+  function getTimeWindow() { return [barTimeOf(viewStart), barTimeOf(viewStart + viewCount - 1)]; }
+  function propagate() { if (!document.getElementById('link').checked) return; const t0 = barTimeOf(viewStart), t1 = barTimeOf(viewStart + viewCount - 1); if (t0 == null || t1 == null) return; for (const q of PANES) if (q !== self) q.setViewByTime(t0, t1); }
+  function resize() { const r = canvasEl.getBoundingClientRect(); canvasEl.width = r.width * dpr; canvasEl.height = r.height * dpr; baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0); if (layered) { overlayEl.width = r.width * dpr; overlayEl.height = r.height * dpr; octx.setTransform(dpr, 0, 0, dpr, 0, 0); } bgGradKey = ''; draw(); }
+  function clearLines() { lines = []; selectedLine = null; drawingTrend = null; drawingMeasure = null; draw(); }
+  function deleteSelected() { if (selectedLine) { lines = lines.filter(l => l !== selectedLine); selectedLine = null; draw(); } }
+  function step(dir) { const len = dataLen(); if (dir < 0) viewStart = Math.max(0, viewStart - 1); else viewStart = Math.min(len - viewCount, viewStart + 1); DS.ensure(Math.max(0, Math.floor(viewStart) - 200), Math.floor(viewStart) + viewCount); draw(); propagate(); }
+  function exitToolMode() { toolMode = 'cursor'; document.querySelectorAll('.tools button[data-tool]').forEach(x => x.classList.remove('active')); const c = document.querySelector('.tools button[data-tool="cursor"]'); if (c) c.classList.add('active'); canvasEl.style.cursor = 'crosshair'; }
+
+  canvasEl.addEventListener('mousedown', e => {
+    const rect = canvasEl.getBoundingClientRect(); const mx = e.clientX - rect.left, my = e.clientY - rect.top; activePane = self;
+    if (toolMode === 'hline') { lines.push({ type: 'hline', price: yToPrice(my) }); selectedLine = lines[lines.length - 1]; draw(); exitToolMode(); return; }
+    if (toolMode === 'trend') { const dx = xToIdx(mx), price = yToPrice(my); if (!drawingTrend) { drawingTrend = { x1: dx, y1: price }; draw(); } else { lines.push({ type: 'trend', x1: drawingTrend.x1, y1: drawingTrend.y1, x2: dx, y2: price }); selectedLine = lines[lines.length - 1]; drawingTrend = null; draw(); if (!continuousDraw) exitToolMode(); } return; }
+    if (toolMode === 'measure') { const dx = xToIdx(mx), price = yToPrice(my); if (!drawingMeasure) { drawingMeasure = { x1: dx, y1: price }; draw(); } else { lines.push({ type: 'measure', x1: drawingMeasure.x1, y1: drawingMeasure.y1, x2: dx, y2: price }); selectedLine = lines[lines.length - 1]; drawingMeasure = null; draw(); if (!continuousDraw) exitToolMode(); } return; }
+    { const H = canvasEl.clientHeight, plotW = canvasEl.clientWidth - PAD_L - PAD_R; const volH = H * volFrac, gap = 8; const mainBot = PAD_T + (H - PAD_T - PAD_B - volH - gap); const volTop = mainBot + gap, hy = volTop - gap / 2; if (mx >= PAD_L && mx <= PAD_L + plotW && Math.abs(my - hy) <= 5) { dragVol = true; canvasEl.style.cursor = 'row-resize'; draw(); return; } }
+    const hit = hitTest(mx, my);
+    if (hit) { selectedLine = hit.line; dragTarget = hit; if (hit.line.type === 'trend' && hit.handle === 'body') dragStart = { mx: e.clientX, my: e.clientY, y1: hit.line.y1, y2: hit.line.y2, line: hit.line }; }
+    else { selectedLine = null; drag = true; lastX = e.clientX; canvasEl.style.cursor = 'grabbing'; }
+    draw();
+  });
+  canvasEl.addEventListener('mousemove', e => {
+    const rect = canvasEl.getBoundingClientRect(); hover.x = e.clientX - rect.left; hover.y = e.clientY - rect.top; activePane = self;
+    if (toolMode === 'hline' || toolMode === 'trend') { drawOverlay(); return; }
+    if (dragTarget) { const ln = dragTarget.line; if (ln.type === 'hline') { if (dragTarget.handle === 'body') ln.price = yToPrice(hover.y); } else if (ln.type === 'trend' || ln.type === 'measure') { const price = yToPrice(hover.y), idx = xToIdx(hover.x); if (dragTarget.handle === 'p1') { ln.x1 = idx; ln.y1 = price; } else if (dragTarget.handle === 'p2') { ln.x2 = idx; ln.y2 = price; } } drawOverlay(); return; }
+    if (dragVol) { const H = canvasEl.clientHeight, gap = 8; let vf = 1 - (hover.y - PAD_T + PAD_B + gap) / H; volFrac = Math.max(0.06, Math.min(0.6, vf)); savePrefs(); scheduleDraw(); return; }
+    if (drag) { const dx = e.clientX - lastX; lastX = e.clientX; const len = dataLen(), plotW = canvasEl.clientWidth - PAD_L - PAD_R; const xW = plotW / viewCount; viewStart = Math.max(0, Math.min(len - viewCount, viewStart - dx / xW)); DS.ensure(Math.max(0, Math.floor(viewStart) - 200), Math.floor(viewStart) + viewCount); const bt = barTimeOf(Math.floor(viewStart + viewCount / 2)); if (bt !== null) hoverTime = bt; scheduleDraw(); propagate(); return; }
+    const s = Math.max(0, Math.floor(viewStart)), ee = Math.min(dataLen(), s + viewCount); const plotW = canvasEl.clientWidth - PAD_L - PAD_R; const inPlot = hover.x >= PAD_L && hover.x <= PAD_L + plotW;
+    // 悬停只重绘轻量覆盖层（十字线/游标），K 线底层不动 —— 1000Hz 鼠标下也不掉帧
+    if (inPlot) { const idx = Math.max(s, Math.min(ee - 1, s + Math.floor((hover.x - PAD_L) / (plotW / (ee - s))))); const b = getBar(idx); if (b) { const t = t2ms(b[0]); if (t !== hoverTime) { hoverTime = t; overlaySoon(); } else if (layered) drawOverlay(); else overlaySoon(); } else overlaySoon(); }
+    else { if (hoverTime !== null) { hoverTime = null; overlaySoon(); } else if (layered) drawOverlay(); else overlaySoon(); }
+  });
+  window.addEventListener('mousemove', e => { if (dragStart) { const dy = dragStart.my - e.clientY; if (logScale) { const dLog = dy / (SCALE.mainBot - SCALE.mainTop) * (logP(SCALE.pmax) - logP(SCALE.pmin)); dragStart.line.y1 = Math.exp(logP(dragStart.y1) + dLog); dragStart.line.y2 = Math.exp(logP(dragStart.y2) + dLog); } else { const dPrice = dy / (SCALE.mainBot - SCALE.mainTop) * (SCALE.pmax - SCALE.pmin); dragStart.line.y1 = dragStart.y1 + dPrice; dragStart.line.y2 = dragStart.y2 + dPrice; } drawOverlay(); } });
+  window.addEventListener('mouseup', () => { drag = false; dragTarget = null; dragStart = null; dragVol = false; canvasEl.style.cursor = 'crosshair'; });
+  canvasEl.addEventListener('mouseleave', () => { if (!drag) { hover.x = -1; hover.y = -1; if (hoverTime !== null) { hoverTime = null; overlaySoon(); } else drawOverlay(); } });
+  canvasEl.addEventListener('mouseenter', () => { activePane = self; });
+  canvasEl.addEventListener('wheel', e => {
+    e.preventDefault(); const len = dataLen(); const mx = e.clientX - canvasEl.getBoundingClientRect().left; const plotW = canvasEl.clientWidth - PAD_L - PAD_R;
+    let nc = Math.round(viewCount * (e.deltaY > 0 ? 1.15 : 0.87)); nc = Math.max(20, Math.min(len, nc));
+    const rightEdge = viewStart + viewCount; viewCount = nc; viewStart = Math.max(0, Math.min(len - viewCount, rightEdge - viewCount));
+    DS.ensure(Math.max(0, Math.floor(viewStart) - 200), Math.floor(viewStart) + viewCount); const bt = barTimeOf(Math.floor(viewStart + viewCount / 2)); if (bt !== null) hoverTime = bt; scheduleDraw(); propagate();
+  }, { passive: false });
+
+  self = { canvas: canvasEl, draw, drawOverlay, setView, setViewByTime, getTimeWindow, resize, clearLines, deleteSelected, step, setSym, setPeriod,
+           getSym: () => sym, getPeriod: () => periodKey };
+  PANES.push(self);
+  return self;
+}
+
+// ---------- 工具栏 / 全局绑定 ----------
+document.querySelectorAll('.tools button[data-tool]').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.tools button[data-tool]').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); toolMode = b.dataset.tool;
+    document.querySelectorAll('#charts canvas').forEach(c => c.style.cursor = 'crosshair');
+  });
+});
+document.getElementById('clearLines').addEventListener('click', () => { for (const p of PANES) p.clearLines(); });
+document.getElementById('reset').addEventListener('click', () => { for (const p of PANES) p.setView(); });
+['ema20', 'ema120'].forEach(id => document.getElementById(id).addEventListener('change', () => { savePrefs(); drawAll(); }));
+document.getElementById('logscale').addEventListener('change', e => { logScale = e.target.checked; savePrefs(); drawAll(); });
+document.getElementById('link').addEventListener('change', () => { if (document.getElementById('link').checked) { const w = PANES[0].getTimeWindow(); for (const q of PANES) q.setViewByTime(w[0], w[1]); } drawAll(); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Delete' || e.key === 'Del' || e.key === 'Backspace') { if (activePane) { activePane.deleteSelected(); e.preventDefault(); } return; }
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  if (toolMode !== 'cursor' || !activePane) return; e.preventDefault(); activePane.step(e.key === 'ArrowLeft' ? -1 : 1);
+});
+window.addEventListener('resize', () => { for (const p of PANES) p.resize(); });
+
+// =================== 初始化四个窗口（每窗独立 品种 + 周期） ===================
+const DEFAULTS = [
+  { sym: "BTC合约", period: "1d" },
+  { sym: "BTC合约", period: "4h" },
+  { sym: "ETH合约", period: "1h" },
+  { sym: "ETH合约", period: "15m" }
+];
+const paneDivs = Array.from(document.querySelectorAll('#charts .pane'));
+paneDivs.forEach((pd, i) => {
+  const cv = pd.querySelector('canvas');
+  const cfg = DEFAULTS[i];
+  const p = createPane(cv, cfg.sym, cfg.period);
+  const symSel = pd.querySelector('.sym-sel');
+  const perSel = pd.querySelector('.period-sel');
+  symSel.innerHTML = SYM_LIST.map(s => `<option value="${s}">${s}</option>`).join('');
+  perSel.innerHTML = PERIOD_LIST.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  symSel.value = cfg.sym; perSel.value = cfg.period;
+  symSel.addEventListener('change', () => p.setSym(symSel.value));
+  perSel.addEventListener('change', () => p.setPeriod(perSel.value));
+});
+loadPrefs();
+(async () => {
+  await Promise.all(PANES.map(p => p.setView()));
+  if (PANES.length >= 2) { const w = PANES[0].getTimeWindow(); for (let i = 1; i < PANES.length; i++) await PANES[i].setViewByTime(w[0], w[1]); }
+  for (const p of PANES) p.resize();
+  drawAll();
+})();
+</script>
+</body>
+</html>
