@@ -1226,7 +1226,14 @@ class WindowInstance {
     const volH = H * this.volFrac, gap = 8;
     const mainTop = PAD_T, mainBot = PAD_T + (H - PAD_T - PAD_B - volH - gap);
     const volTop = mainBot + gap, volBot = H - PAD_B;
-    const s = Math.max(0, Math.floor(this.viewStart)), e = Math.min(len, s + this.viewCount);
+    let s = Math.max(0, Math.floor(this.viewStart)), e = Math.min(len, s + this.viewCount);
+    // 桶对齐：量化 s 到桶边界，确保 VOL 柱子稳定不跳
+    const barsPerPx = this.viewCount / Math.max(1, plotW);
+    if (barsPerPx > 1) {
+      const bkt = Math.max(1, Math.round(barsPerPx));
+      s = Math.round(Math.floor(s / bkt) * bkt);
+      e = Math.min(len, s + this.viewCount);
+    }
     this.ds.ensure(Math.max(0, s - 200), e);
 
     let pmin = Infinity, pmax = -Infinity, vmax = 0, anyLoaded = false;
