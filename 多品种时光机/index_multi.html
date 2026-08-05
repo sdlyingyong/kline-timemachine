@@ -64,7 +64,8 @@
 
   #chartContainer {
     flex: 1; display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: 1fr;
     gap: 0; min-height: 0; overflow: hidden;
   }
   .window-panel {
@@ -1773,12 +1774,14 @@ class WindowManager {
   updateLayout() {
     const container = document.getElementById('chartContainer');
     const count = this.windows.size;
-    if (count === 0) {
+    if (count <= 1) {
       container.style.gridTemplateColumns = '1fr';
-    } else if (count === 1) {
-      container.style.gridTemplateColumns = '1fr';
+    } else if (count === 2) {
+      container.style.gridTemplateColumns = '1fr 1fr';
+    } else if (count === 3) {
+      container.style.gridTemplateColumns = '1fr 1fr 1fr';
     } else {
-      container.style.gridTemplateColumns = 'repeat(auto-fit, minmax(400px, 1fr))';
+      container.style.gridTemplateColumns = '1fr 1fr 1fr 1fr';
     }
     this.windows.forEach(w => w.resize());
     requestAnimationFrame(() => this.windows.forEach(w => { w.resize(); w.draw(); }));
@@ -2000,6 +2003,7 @@ if (Object.keys(tradesBySym).length) {
   }
   if (!restored) {
     await windowManager.addWindow('BTC', '1d');
+    await windowManager.addWindow('ETH', '1d');
   }
   windowManager.updateLayout();
 })();
