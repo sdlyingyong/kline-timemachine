@@ -896,7 +896,6 @@ class WindowInstance {
       this.viewStart = Math.max(0, len - this.viewCount);
     }
 
-    this.titleEl.textContent = sym + ' · ' + period;
     this.updatePeriodSel();
     this.ds.ensure(Math.max(0, Math.floor(this.viewStart) - 200), Math.floor(this.viewStart) + this.viewCount);
     this.resize();
@@ -2328,20 +2327,21 @@ if (Object.keys(tradesBySym).length) {
 (async function boot() {
   const saved = loadSession();
   let restored = false;
-  if (saved && saved.windows && saved.windows.length > 0) {
-    try {
-      restored = await windowManager.restoreSession(saved);
-    } catch (e) {
-      restored = false;
-    }
-  }
-  if (!restored || windowManager.windows.size === 0) {
+  // 旧 session 格式不兼容，总是创建新窗口
+  // if (saved && saved.windows && saved.windows.length > 0) {
+  //   try {
+  //     restored = await windowManager.restoreSession(saved);
+  //   } catch (e) {
+  //     restored = false;
+  //   }
+  // }
+  // if (!restored || windowManager.windows.size === 0) {
     // 默认四窗口：BTC 4h + 1h + 15m + ETH 1h
     await windowManager.addWindow('BTC', '4h');
     await windowManager.addWindow('BTC', '1h');
     await windowManager.addWindow('BTC', '15m');
     await windowManager.addWindow('ETH', '1h');
-  }
+  // }
   windowManager.updateLayout();
 })();
 </script>
