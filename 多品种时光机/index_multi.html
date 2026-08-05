@@ -627,6 +627,7 @@ class WindowInstance {
     this.lastX = 0;
     this.dragStart = null;
     this.dragVol = false;
+    this.isFullscreen = false;
     this.panelEl = null;
     this.canvasEl = null;
     this.linesStore = {};
@@ -715,15 +716,31 @@ class WindowInstance {
     const c = this.canvasEl;
 
     c.addEventListener('mousedown', e => this.onMouseDown(e));
-    c.addEventListener('mousemove', e => this.onMouseMove(e));
     c.addEventListener('mouseleave', () => { if (!this.drag) { this.hover.x = -1; this.hover.y = -1; this.redrawSoon(); } });
     c.addEventListener('wheel', e => this.onWheel(e), { passive: false });
-
-    window.addEventListener('mousemove', e => {
-      if (!this.dragStart) return;
-      this.onDragStartMove(e);
+    // 双击全屏
+    c.addEventListener('dblclick', e => this.toggleFullscreen());
+    // mousemove 在 canvas 上处理 hover
+    c.addEventListener('mousemove', e => {
+      const rect = this.canvasEl.getBoundingClientRect();
+      this.hover.x = e.clientX - rect.left; this.hover.y = e.clientY - rect.top;
+      this.redrawSoon();
     });
-    window.addEventListener('mouseup', () => this.onMouseUp());
+  }
+
+  toggleFullscreen() {
+    this.isFullscreen = !this.isFullscreen;
+    if (this.isFullscreen) {
+      this.panelEl.style.gridColumn = '1 / -1';
+      this.panelEl.style.gridRow = '1 / -1';
+      this.panelEl.style.zIndex = '10';
+    } else {
+      this.panelEl.style.gridColumn = '';
+      this.panelEl.style.gridRow = '';
+      this.panelEl.style.zIndex = '';
+    }
+    this.resize();
+    requestAnimationFrame(() => { this.resize(); this.draw(); });
   }
 
   async setDS(sym, period) {
@@ -1479,7 +1496,9 @@ class WindowInstance {
     {
       const hy = (mainBot + gap) - gap / 2;
       if (mx >= PAD_L && mx <= PAD_L + plotW && Math.abs(my - hy) <= 5) {
-        this.dragVol = true; this.canvasEl.style.cursor = 'row-resize'; this.draw(); return;
+        this.dragVol = true; this.canvasEl.style.cursor = 'row-resize';
+        windowManager._dragWin = this;  // 通知 WindowManager
+        this.draw(); return;
       }
     }
 
@@ -1487,6 +1506,7 @@ class WindowInstance {
     if (hit) {
       this.selectedLine = hit.line;
       this.dragTarget = hit;
+      windowManager._dragWin = this;  // 通知 WindowManager
       if (hit.line.type === 'trend' && hit.handle === 'body') {
         this.dragStart = { mx: e.clientX, my: e.clientY, y1: hit.line.y1, y2: hit.line.y2, line: hit.line };
       } else if (hit.line.type === 'trade' && hit.handle === 'move') {
@@ -1498,6 +1518,7 @@ class WindowInstance {
       this.drag = true;
       this.lastX = e.clientX;
       this.canvasEl.style.cursor = 'grabbing';
+      windowManager._dragWin = this;  // 通知 WindowManager 哪个窗口在拖动
     }
     this.draw();
   }
@@ -1547,6 +1568,13 @@ class WindowInstance {
       const len = this.dataLen();
       const xW = this.scale.xW;
       this.viewStart = Math.max(0, Math.min(len - this.viewCount, this.viewStart - dx / xW));
+      // 桶对齐：移动时量化 viewStart，确保每像素聚合的K线范围不变，柱子稳定不跳
+      const plotW = this.canvasEl.clientWidth - PAD_L - PAD_R;
+      const barsPerPx = this.viewCount / Math.max(1, plotW);
+      if (barsPerPx > 1) {
+        const bkt = Math.max(1, Math.round(barsPerPx));
+        this.viewStart = Math.round(Math.floor(this.viewStart / bkt) * bkt);
+      }
       this.ds.ensure(Math.max(0, Math.floor(this.viewStart) - 200), Math.floor(this.viewStart) + this.viewCount);
     }
     this.redrawSoon(); scheduleViewSave();
@@ -1729,6 +1757,110 @@ class WindowManager {
     this.windows = new Map();
     this.activeId = null;
     this.nextId = 1;
+    // 全局拖动处理
+    this._dragWin = null;  // 正在拖动的窗口
+    window.addEventListener('mousemove', e => this._onGlobalMouseMove(e));
+    window.addEventListener('mouseup', e => this._onGlobalMouseUp(e));
+  }
+
+  _onGlobalMouseMove(e) {
+    if (!this._dragWin) return;
+    const win = this._dragWin;
+    // 更新 hover 坐标
+    const rect = win.canvasEl.getBoundingClientRect();
+    win.hover.x = e.clientX - rect.left;
+    win.hover.y = e.clientY - rect.top;
+    // 执行拖动逻辑
+    if (win.drag) {
+      const dx = e.clientX - win.lastX; win.lastX = e.clientX;
+      const len = win.dataLen();
+      const xW = win.scale.xW;
+      win.viewStart = Math.max(0, Math.min(len - win.viewCount, win.viewStart - dx / xW));
+      const plotW = win.canvasEl.clientWidth - PAD_L - PAD_R;
+      const barsPerPx = win.viewCount / Math.max(1, plotW);
+      if (barsPerPx > 1) {
+        const bkt = Math.max(1, Math.round(barsPerPx));
+        win.viewStart = Math.round(Math.floor(win.viewStart / bkt) * bkt);
+      }
+      win.ds.ensure(Math.max(0, Math.floor(win.viewStart) - 200), Math.floor(win.viewStart) + win.viewCount);
+    }
+    if (win.dragVol) {
+      const H = win.canvasEl.clientHeight, gap = 8;
+      let vf = 1 - (win.hover.y - PAD_T + PAD_B + gap) / H;
+      win.volFrac = Math.max(0.06, Math.min(0.6, vf));
+      savePrefs();
+    }
+    if (win.dragTarget) {
+      const ln = win.dragTarget.line;
+      if (ln.type === 'hline') {
+        if (win.dragTarget.handle === 'body') ln.price = win.yToPrice(win.hover.y);
+      } else if (ln.type === 'trend' || ln.type === 'measure') {
+        const price = win.yToPrice(win.hover.y), idx = win.xToIdx(win.hover.x);
+        if (win.dragTarget.handle === 'p1') { ln.x1 = idx; ln.y1 = price; }
+        else if (win.dragTarget.handle === 'p2') { ln.x2 = idx; ln.y2 = price; }
+      } else if (ln.type === 'trade') {
+        if (win.dragTarget.handle === 'entry') {
+          const ni = Math.max(0, Math.min(win.dataLen() - 1, Math.round(win.xToIdx(win.hover.x))));
+          ln.idx = ni; delete ln.cx;
+          const bar = win.getBar(ni); if (bar) ln.entry = +bar[4];
+        } else {
+          ln[win.dragTarget.handle] = win.yToPrice(win.hover.y);
+        }
+      }
+    }
+    if (win.dragStart) {
+      if (win.dragStart.line.type === 'trade') {
+        const dIdx = (e.clientX - win.dragStart.mx) / win.scale.xW;
+        win.dragStart.line.idx = Math.max(0, Math.min(win.dataLen() - 1, win.dragStart.idx + dIdx));
+        delete win.dragStart.line.cx;
+        const bar = win.getBar(win.dragStart.line.idx);
+        if (bar) win.dragStart.line.entry = +bar[4];
+        const dy = win.dragStart.my - e.clientY;
+        if (logScale) {
+          const dLog = dy / (win.scale.mainBot - win.scale.mainTop) * (logP(win.scale.pmax) - logP(win.scale.pmin));
+          win.dragStart.line.tp = Math.exp(logP(win.dragStart.tp) + dLog);
+          win.dragStart.line.sl = Math.exp(logP(win.dragStart.sl) + dLog);
+        } else {
+          const dPrice = dy / (win.scale.mainBot - win.scale.mainTop) * (win.scale.pmax - win.scale.pmin);
+          win.dragStart.line.tp = win.dragStart.tp + dPrice;
+          win.dragStart.line.sl = win.dragStart.sl + dPrice;
+        }
+      } else {
+        const dy = win.dragStart.my - e.clientY;
+        if (logScale) {
+          const dLog = dy / (win.scale.mainBot - win.scale.mainTop) * (logP(win.scale.pmax) - logP(win.scale.pmin));
+          win.dragStart.line.y1 = Math.exp(logP(win.dragStart.y1) + dLog);
+          win.dragStart.line.y2 = Math.exp(logP(win.dragStart.y2) + dLog);
+        } else {
+          const dPrice = dy / (win.scale.mainBot - win.scale.mainTop) * (win.scale.pmax - win.scale.pmin);
+          win.dragStart.line.y1 = win.dragStart.y1 + dPrice;
+          win.dragStart.line.y2 = win.dragStart.y2 + dPrice;
+        }
+      }
+    }
+    win.redrawSoon();
+  }
+
+  _onGlobalMouseUp(e) {
+    if (!this._dragWin) return;
+    const win = this._dragWin;
+    // 处理盈亏比创建完成
+    if (tradeMode && win.rrDraft && !win.lines.find(l => l.type === 'trade')) {
+      if (win.rrDraft.phase === 'tp' && win.rrDraft.tp != null) {
+        win.rrDraft.phase = 'sl'; win.draw(); this._dragWin = null; return;
+      } else if (win.rrDraft.phase === 'sl' && win.rrDraft.sl != null) {
+        const plan = { type: 'trade', entry: win.rrDraft.entry, tp: win.rrDraft.tp, sl: win.rrDraft.sl, dir: win.rrDraft.dir, idx: win.rrDraft.idx };
+        win.lines.push(plan); win.selectedLine = plan;
+        win.rrDraft = null; tradeMode = false;
+        document.getElementById('tradeEnter').classList.remove('trade-active');
+        exitToolMode(); win.draw(); scheduleSessionSave();
+        this._dragWin = null; return;
+      }
+    }
+    win.drag = false; win.dragTarget = null; win.dragStart = null; win.dragVol = false;
+    win.canvasEl.style.cursor = 'crosshair';
+    win.draw(); scheduleSessionSave();
+    this._dragWin = null;
   }
 
   async addWindow(sym, period, savedState) {
@@ -1774,15 +1906,29 @@ class WindowManager {
   updateLayout() {
     const container = document.getElementById('chartContainer');
     const count = this.windows.size;
+    // 动态网格布局
     if (count <= 1) {
       container.style.gridTemplateColumns = '1fr';
+      container.style.gridTemplateRows = '1fr';
     } else if (count === 2) {
       container.style.gridTemplateColumns = '1fr 1fr';
+      container.style.gridTemplateRows = '1fr';
     } else if (count === 3) {
-      container.style.gridTemplateColumns = '1fr 1fr 1fr';
+      // 3窗口：上面2个，下面1个
+      container.style.gridTemplateColumns = '1fr 1fr';
+      container.style.gridTemplateRows = '1fr 1fr';
+      const wins = Array.from(this.windows.values());
+      if (wins[2]) wins[2].panelEl.style.gridColumn = '1 / -1';
     } else {
-      container.style.gridTemplateColumns = '1fr 1fr 1fr 1fr';
+      // 4窗口：2x2 网格
+      container.style.gridTemplateColumns = '1fr 1fr';
+      container.style.gridTemplateRows = '1fr 1fr';
     }
+    // 重置所有窗口的 grid 属性
+    this.windows.forEach(w => {
+      w.panelEl.style.gridColumn = '';
+      w.panelEl.style.gridRow = '';
+    });
     this.windows.forEach(w => w.resize());
     requestAnimationFrame(() => this.windows.forEach(w => { w.resize(); w.draw(); }));
   }
@@ -1805,17 +1951,43 @@ class WindowManager {
     if (!bar) return;
     const centerTime = tsMin(bar[0]);
 
+    // 计算源窗口可见时间范围
+    const startBar = source.getBar(Math.max(0, Math.floor(source.viewStart)));
+    const endBar = source.getBar(Math.min(source.ds.len - 1, Math.floor(source.viewStart + source.viewCount)));
+    const sourceTimeStart = startBar ? tsMin(startBar[0]) : centerTime;
+    const sourceTimeEnd = endBar ? tsMin(endBar[0]) : centerTime;
+    const sourceTimeRange = sourceTimeEnd - sourceTimeStart;
+
     this.windows.forEach((win, id) => {
       if (id === sourceId) return;
       if (!win.ds || win.ds.len === 0) return;
-      this.syncWindowToTime(win, centerTime, source.viewCount);
+      // 按时间范围同步（支持不同周期）
+      this.syncWindowToTimeRange(win, sourceTimeStart, sourceTimeEnd, centerTime);
     });
   }
 
-  syncWindowToTime(targetWin, timestamp, sourceViewCount) {
+  // 按时间范围同步（跨周期对齐核心）
+  syncWindowToTimeRange(targetWin, timeStart, timeEnd, centerTime) {
     const len = targetWin.ds.len;
     if (len === 0) return;
-    // Binary search for the bar closest to the timestamp
+
+    // 找到起始和结束时间对应的K线索引
+    let startIdx = this.findTimeIdx(targetWin, timeStart);
+    let endIdx = this.findTimeIdx(targetWin, timeEnd);
+    let centerIdx = this.findTimeIdx(targetWin, centerTime);
+
+    // 计算目标窗口需要的 viewCount（按时间比例）
+    const targetViewCount = Math.max(20, Math.min(len, endIdx - startIdx + 1));
+
+    targetWin.viewCount = targetViewCount;
+    targetWin.viewStart = Math.max(0, Math.min(len - targetViewCount, centerIdx - Math.floor(targetViewCount / 2)));
+    targetWin.ds.ensure(Math.max(0, Math.floor(targetWin.viewStart) - 200), Math.floor(targetWin.viewStart) + targetWin.viewCount);
+    targetWin.draw();
+  }
+
+  // 二分查找最接近时间戳的K线索引
+  findTimeIdx(targetWin, timestamp) {
+    const len = targetWin.ds.len;
     let lo = 0, hi = len - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
@@ -1824,10 +1996,15 @@ class WindowManager {
       const tm = tsMin(b[0]);
       if (tm < timestamp) lo = mid + 1;
       else if (tm > timestamp) hi = mid - 1;
-      else { lo = mid; break; }
+      else return mid;
     }
-    const idx = Math.max(0, Math.min(len - 1, lo));
-    // Match approximate view count
+    return Math.max(0, Math.min(len - 1, lo));
+  }
+
+  syncWindowToTime(targetWin, timestamp, sourceViewCount) {
+    const len = targetWin.ds.len;
+    if (len === 0) return;
+    const idx = this.findTimeIdx(targetWin, timestamp);
     const vc = Math.min(sourceViewCount, len);
     targetWin.viewCount = vc;
     targetWin.viewStart = Math.max(0, Math.min(len - vc, idx - Math.floor(vc / 2)));
@@ -1867,6 +2044,17 @@ class WindowManager {
 // ======================== KEYBOARD EVENTS ========================
 window.addEventListener('keydown', e => {
   if (goToOpen) return;
+
+  // 数字键 1-4 切换活动窗口
+  if (e.key >= '1' && e.key <= '4') {
+    const idx = parseInt(e.key) - 1;
+    const winIds = Array.from(windowManager.windows.keys());
+    if (idx < winIds.length) {
+      windowManager.setActive(winIds[idx]);
+    }
+    return;
+  }
+
   const win = windowManager.getActive();
   if (!win) return;
 
@@ -1999,9 +2187,13 @@ if (Object.keys(tradesBySym).length) {
   const saved = loadSession();
   let restored = false;
   if (saved && saved.windows && saved.windows.length > 0) {
-    restored = await windowManager.restoreSession(saved);
+    try {
+      restored = await windowManager.restoreSession(saved);
+    } catch (e) {
+      restored = false;
+    }
   }
-  if (!restored) {
+  if (!restored || windowManager.windows.size === 0) {
     await windowManager.addWindow('BTC', '1d');
     await windowManager.addWindow('ETH', '1d');
   }
