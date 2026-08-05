@@ -2336,8 +2336,11 @@ if (Object.keys(tradesBySym).length) {
     }
   }
   if (!restored || windowManager.windows.size === 0) {
-    await windowManager.addWindow('BTC', '1d');
-    await windowManager.addWindow('ETH', '1d');
+    // 默认四窗口：BTC 4h + 1h + 15m + ETH 1h
+    await windowManager.addWindow('BTC', '4h');
+    await windowManager.addWindow('BTC', '1h');
+    await windowManager.addWindow('BTC', '15m');
+    await windowManager.addWindow('ETH', '1h');
   }
   windowManager.updateLayout();
 })();
