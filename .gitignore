@@ -1,0 +1,20 @@
+﻿node_modules/
+*.log
+.DS_Store
+# Large data files (keep template only)
+data/fut_data/
+contract_data/
+data/*.csv
+btc_data.js
+eth_data.js
+BTCUSDT_*.csv
+ETHUSDT_*.csv
+# Generated files (rebuild from template)
+BTC_时光机_单文件.html
+k线时光机.html
+k线时光机_精简.html
+data.js
+data_slim.js
+deploy/btc-single-web/
+deploy/k线时光机/
+deploy/k线时光机-data/
