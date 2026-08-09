@@ -108,6 +108,39 @@
   #tradePanel .vbad { background: rgba(239,77,77,.14); color: #ff8585; }
   #tradePanel .vtip { margin-top: 8px; font-size: 10.5px; color: #6b7689; line-height: 1.5; }
 
+  /* 专注计时 */
+  .focus-group .focus-disp {
+    font-family: "SFMono-Regular", Consolas, monospace;
+    font-size: 22px; font-weight: 700; text-align: center;
+    color: #f0f3fa; padding: 6px 0 8px; font-variant-numeric: tabular-nums;
+    letter-spacing: 1px; background: #0e1320; border: 1px solid #232c3e;
+    border-radius: 9px;
+  }
+  .focus-group .focus-disp.running { color: #74f0a8; border-color: rgba(47,191,113,.45); }
+  .focus-btns { display: flex; gap: 6px; }
+  .focus-btns button { flex: 1; }
+  #focusHistory { margin-top: 6px; }
+  #focusPanel {
+    position: absolute; top: 46px; right: 12px; z-index: 20;
+    width: 320px; padding: 14px 15px; border-radius: 12px;
+    background: rgba(15,20,30,0.97); border: 1px solid #2a3142;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.5); backdrop-filter: blur(6px);
+    display: none;
+  }
+  #focusPanel.show { display: block; }
+  #focusPanel h4 { font-size: 13px; color: #e8ecf4; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+  #focusPanel .f-summary { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  #focusPanel .f-stat { flex: 1 1 45%; background: #0e1320; border: 1px solid #232c3e; border-radius: 8px; padding: 8px 10px; }
+  #focusPanel .f-stat b { display: block; font-size: 16px; color: #74f0a8; font-family: "SFMono-Regular", Consolas, monospace; }
+  #focusPanel .f-stat span { font-size: 10.5px; color: #5e6b82; }
+  #focusPanel .f-list { max-height: 260px; overflow-y: auto; border-top: 1px solid rgba(42,49,66,.5); }
+  #focusPanel .f-item { display: flex; justify-content: space-between; padding: 7px 2px; font-size: 12px; border-bottom: 1px solid rgba(42,49,66,.4); font-variant-numeric: tabular-nums; }
+  #focusPanel .f-item b { color: #e8ecf4; font-family: "SFMono-Regular", Consolas, monospace; font-weight: 600; }
+  #focusPanel .f-item span { color: #8a93a8; font-family: "SFMono-Regular", Consolas, monospace; }
+  #focusPanel .f-empty { color: #5e6b82; font-size: 12px; text-align: center; padding: 14px 0; }
+  #focusClear { margin-top: 10px; width: 100%; }
+
+
 </style>
 </head>
 <body>
@@ -185,6 +218,15 @@
     <span class="group-label">记忆</span>
     <button id="resetSession" class="danger" title="清除已记住的画线和浏览位置，回到最新K线">重置刷新</button>
   </div>
+  <div class="group focus-group">
+    <span class="group-label">专注</span>
+    <div class="focus-disp" id="focusDisp">00:00</div>
+    <div class="focus-btns">
+      <button id="focusStart" class="primary">开始</button>
+      <button id="focusDone" class="danger" disabled>完成</button>
+    </div>
+    <button id="focusHistory" title="查看历史专注记录">历史记录</button>
+  </div>
   <div class="group">
     <span class="group-label">交割单</span>
     <button id="importTrades" class="primary">导入交割单 (Excel)</button>
@@ -203,6 +245,17 @@
     <div class="row rr"><span>盈亏比</span><b id="tradeRR">-</b></div>
     <div class="verdict vgood" id="tradeVerdict">-</div>
     <div class="vtip">按下定入场 → 拖出止盈 → 拖出止损 · 拖动任一条线实时计算 · 切换多/空自动换位 · Del 删除</div>
+  </div>
+  <div id="focusPanel">
+    <h4>专注记录</h4>
+    <div class="f-summary">
+      <div class="f-stat"><b id="fTotalN">0</b><span>总次数</span></div>
+      <div class="f-stat"><b id="fTotalMs">0s</b><span>累计时长</span></div>
+      <div class="f-stat"><b id="fTodayN">0</b><span>今日次数</span></div>
+      <div class="f-stat"><b id="fTodayMs">0s</b><span>今日时长</span></div>
+    </div>
+    <div class="f-list" id="fList"></div>
+    <button id="focusClear" class="danger">清空历史</button>
   </div>
   <div id="topbar">
     <span id="info"></span>
@@ -284,6 +337,167 @@ let keepCursorTime = false;   // 切换标的/周期时保留鼠标所在K线时
 let tradeMode = false;          // 盈亏比工具是否激活（激活时若无规划则按 入场→TP→SL 拖出）
 let rrDraft = null;             // 拖动创建中的草稿 {phase: 1入场定,2拖TP,3拖SL, entry, idx}
 const TCOL = { profit: '#e85d8a', risk: '#3ebd93', entry: '#5dade2', handle: '#4dd2ff' };
+
+// ---------- 专注计时器（番茄工作法风格）----------
+const FOCUS_KEY = 'focus_timer';
+const FOCUS_HISTORY_KEY = 'focus_history';
+let focusState = null;          // { running, startedAt, accumulated, lastRunTs }
+let focusTimerId = null;
+
+function focusLoad() {
+  try {
+    const raw = localStorage.getItem(FOCUS_KEY);
+    focusState = raw ? JSON.parse(raw) : null;
+  } catch (e) { focusState = null; }
+  if (!focusState || typeof focusState.accumulated !== 'number') {
+    focusState = { running: false, startedAt: null, accumulated: 0, lastRunTs: Date.now() };
+  }
+  // 跨关闭续接：若上次运行中，丢弃离线时长，从此刻起续接（关闭/后台期间不计时）
+  if (focusState.running) focusState.lastRunTs = Date.now();
+  focusSave();
+}
+function focusSave() {
+  try { localStorage.setItem(FOCUS_KEY, JSON.stringify(focusState)); } catch (e) {}
+}
+function focusNow() {
+  // 当前累计毫秒：后台/关闭期间一律不计；仅可见运行时加当前段余量
+  if (!focusState) return 0;
+  if (document.hidden) return focusState.accumulated;
+  return focusState.running ? focusState.accumulated + Math.max(0, Date.now() - focusState.lastRunTs) : focusState.accumulated;
+}
+function focusTick() {
+  // 可见时持续把活跃时间落账到 accumulated（后台/关闭期间不触发 tick，且 visible/load 会重置 lastRunTs）
+  if (focusState && focusState.running && !document.hidden) {
+    const now = Date.now();
+    focusState.accumulated += Math.max(0, now - focusState.lastRunTs);
+    focusState.lastRunTs = now;
+  }
+}
+function focusFmt(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  return h > 0 ? h + ':' + p(m) + ':' + p(sec) : p(m) + ':' + p(sec);
+}
+function focusRefresh() {
+  const disp = document.getElementById('focusDisp');
+  const startBtn = document.getElementById('focusStart');
+  const doneBtn = document.getElementById('focusDone');
+  if (!disp) return;
+  disp.textContent = focusFmt(focusNow());
+  disp.classList.toggle('running', !!(focusState && focusState.running));
+  if (startBtn) {
+    startBtn.textContent = (focusState && focusState.running) ? '暂停' : '开始';
+    startBtn.classList.toggle('active', !!(focusState && focusState.running));
+  }
+  if (doneBtn) doneBtn.disabled = !(focusState && focusNow() > 0);
+}
+function focusToggle() {
+  if (!focusState) return;
+  const now = Date.now();
+  if (focusState.running) {
+    focusState.accumulated += Math.max(0, now - focusState.lastRunTs);
+    focusState.running = false;
+    focusState.lastRunTs = now;
+  } else {
+    focusState.running = true;
+    if (!focusState.startedAt) focusState.startedAt = now;
+    focusState.lastRunTs = now;
+  }
+  focusSave();
+  focusRefresh();
+}
+function focusDone() {
+  if (!focusState || focusNow() <= 0) return;
+  const endTs = Date.now();
+  let ms = focusState.accumulated;
+  if (focusState.running) ms += Math.max(0, endTs - focusState.lastRunTs);
+  const rec = { start: focusState.startedAt || endTs, end: endTs, ms };
+  let hist = [];
+  try { hist = JSON.parse(localStorage.getItem(FOCUS_HISTORY_KEY)) || []; } catch (e) {}
+  hist.unshift(rec);
+  if (hist.length > 200) hist = hist.slice(0, 200);
+  try { localStorage.setItem(FOCUS_HISTORY_KEY, JSON.stringify(hist)); } catch (e) {}
+  focusState = { running: false, startedAt: null, accumulated: 0, lastRunTs: endTs };
+  focusSave();
+  focusRefresh();
+  if (document.getElementById('focusPanel').classList.contains('show')) focusRenderHistory();
+}
+function focusPanelToggle() {
+  const p = document.getElementById('focusPanel');
+  const open = p.classList.toggle('show');
+  if (open) focusRenderHistory();
+}
+function focusClearHistory() {
+  if (!confirm('确定清空全部专注历史记录？')) return;
+  try { localStorage.removeItem(FOCUS_HISTORY_KEY); } catch (e) {}
+  focusRenderHistory();
+}
+function focusHistFmt(ts) {
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function focusRenderHistory() {
+  let hist = [];
+  try { hist = JSON.parse(localStorage.getItem(FOCUS_HISTORY_KEY)) || []; } catch (e) {}
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const totalN = hist.length;
+  const totalMs = hist.reduce((a, r) => a + (r.ms || 0), 0);
+  const today = hist.filter(r => (r.end || 0) >= todayStart);
+  const todayMs = today.reduce((a, r) => a + (r.ms || 0), 0);
+  document.getElementById('fTotalN').textContent = totalN;
+  document.getElementById('fTotalMs').textContent = focusFmt(totalMs);
+  document.getElementById('fTodayN').textContent = today.length;
+  document.getElementById('fTodayMs').textContent = focusFmt(todayMs);
+  const list = document.getElementById('fList');
+  if (!hist.length) {
+    list.innerHTML = '<div class="f-empty">暂无记录，开始一轮专注吧</div>';
+    return;
+  }
+  list.innerHTML = hist.slice(0, 50).map(r =>
+    '<div class="f-item"><span>' + focusHistFmt(r.start || r.end) + '</span><b>' + focusFmt(r.ms || 0) + '</b></div>'
+  ).join('');
+}
+function focusInit() {
+  focusLoad();
+  document.getElementById('focusStart').addEventListener('click', () => { focusToggle(); });
+  document.getElementById('focusDone').addEventListener('click', () => { focusDone(); });
+  document.getElementById('focusHistory').addEventListener('click', () => { focusPanelToggle(); });
+  document.getElementById('focusClear').addEventListener('click', () => { focusClearHistory(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.getElementById('focusPanel').classList.remove('show');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!focusState) return;
+    if (document.hidden) {
+      // 切后台：把已运行时间落账，lastRunTs 固定，后台期间不计
+      if (focusState.running) {
+        focusState.accumulated += Math.max(0, Date.now() - focusState.lastRunTs);
+        focusState.lastRunTs = Date.now();
+        focusSave();
+      }
+    } else {
+      // 切回：丢弃后台时长，从此刻续接
+      if (focusState.running) {
+        focusState.lastRunTs = Date.now();
+        focusSave();
+      }
+      focusRefresh();
+    }
+  });
+  window.addEventListener('beforeunload', () => {
+    if (focusState && focusState.running) {
+      focusState.accumulated += Math.max(0, Date.now() - focusState.lastRunTs);
+      focusState.lastRunTs = Date.now();
+      focusSave();
+    }
+  });
+  focusTimerId = setInterval(() => { focusTick(); focusRefresh(); }, 250);
+  focusRefresh();
+}
+// ---------- 专注计时器结束 ----------
 
 // 数据源（内联 或 分块懒加载）
 let DS = null;
@@ -1857,6 +2071,7 @@ window.addEventListener('resize', resize);
 loadPrefs();
 loadSession();
 loadTrades();
+focusInit();
 if (Object.keys(tradesBySym).length) {
   const total = Object.values(tradesBySym).reduce((a, b) => a + b.length, 0);
   setTradeInfo(`已载入 ${total} 笔交割单（点击「清除交割单」可移除）`);
